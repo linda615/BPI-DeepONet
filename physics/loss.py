@@ -125,7 +125,40 @@ def masked_mse(values, mask):
     return tf.cond(tf.reduce_any(mask), true_fn, false_fn)
 
 
-def compute_bc_loss(fields, x_tiled, bc_tiled, a, b, nu, hard_bc=False, eps=1e-4):
+def make_loss_scales(D, a, b, q_scale=1.0, eps=1e-8):
+    """
+    Fixed physical scales for nondimensionalizing residual losses.
+
+    The boundary residuals in this code use derivatives of w rather than
+    D-multiplied bending moments/shear forces, so their natural scales are
+    derived from w_scale = q_scale * L^4 / D.
+    """
+    eps_tf = tf.constant(eps, dtype=tf.float32)
+
+    D_tf = tf.maximum(tf.abs(tf.cast(D, tf.float32)), eps_tf)
+    a_tf = tf.abs(tf.cast(a, tf.float32))
+    b_tf = tf.abs(tf.cast(b, tf.float32))
+    L_tf = tf.maximum(tf.maximum(a_tf, b_tf), eps_tf)
+    q_tf = tf.maximum(tf.abs(tf.cast(q_scale, tf.float32)), eps_tf)
+
+    w_scale = q_tf * L_tf ** 4 / D_tf
+
+    return {
+        "pde": q_tf,
+        "w": w_scale,
+        "slope": w_scale / L_tf,
+        "curvature": w_scale / (L_tf ** 2),
+        "third_derivative": w_scale / (L_tf ** 3),
+    }
+
+
+def scale_residual(values, scales, key):
+    if scales is None:
+        return values
+    return values / scales[key]
+
+
+def compute_bc_loss(fields, x_tiled, bc_tiled, a, b, nu, hard_bc=False, eps=1e-4, scales=None):
     w = fields["w"]
     dw_dx = fields["dw_dx"]
     dw_dy = fields["dw_dy"]
@@ -155,9 +188,12 @@ def compute_bc_loss(fields, x_tiled, bc_tiled, a, b, nu, hard_bc=False, eps=1e-4
             M_ss = d2w_dx2 + nu * d2w_dy2
 
         if hard_bc:
-            bc_loss += masked_mse(M_ss, mask_ss)
+            bc_loss += masked_mse(scale_residual(M_ss, scales, "curvature"), mask_ss)
         else:
-            bc_loss += masked_mse(w, mask_ss) + masked_mse(M_ss, mask_ss)
+            bc_loss += (
+                masked_mse(scale_residual(w, scales, "w"), mask_ss)
+                + masked_mse(scale_residual(M_ss, scales, "curvature"), mask_ss)
+            )
 
         # clamped: 1
         mask_clamped = tf.logical_and(edge_mask, tf.equal(edge_type, 1))
@@ -166,7 +202,10 @@ def compute_bc_loss(fields, x_tiled, bc_tiled, a, b, nu, hard_bc=False, eps=1e-4
                 dw_n = dw_dy
             else:
                 dw_n = dw_dx
-            bc_loss += masked_mse(w, mask_clamped) + masked_mse(dw_n, mask_clamped)
+            bc_loss += (
+                masked_mse(scale_residual(w, scales, "w"), mask_clamped)
+                + masked_mse(scale_residual(dw_n, scales, "slope"), mask_clamped)
+            )
 
         # free: 2
         mask_free = tf.logical_and(edge_mask, tf.equal(edge_type, 2))
@@ -177,7 +216,10 @@ def compute_bc_loss(fields, x_tiled, bc_tiled, a, b, nu, hard_bc=False, eps=1e-4
             M_free = d2w_dx2 + nu * d2w_dy2
             Q_free = d3w_dx3 + (2.0 - nu) * d3w_dxdy2
 
-        bc_loss += masked_mse(M_free, mask_free) + masked_mse(Q_free, mask_free)
+        bc_loss += (
+            masked_mse(scale_residual(M_free, scales, "curvature"), mask_free)
+            + masked_mse(scale_residual(Q_free, scales, "third_derivative"), mask_free)
+        )
 
     return bc_loss
 
@@ -367,10 +409,23 @@ def compute_total_loss(
     lambda_bc=1.0,
     lambda_modal=0.1,
     hard_bc=False,
+    normalize_loss=False,
+    loss_q_scale=1.0,
+    loss_scale_eps=1e-8,
     training=False,
 ):
     # 5 个输入：Branch输入、PDE点上的q、边界编码、内部PDE点、边界点
     u_branch_batch, q_raw_batch, bc_batch, x_pde, x_bc = data_tuple
+
+    loss_scales = None
+    if normalize_loss:
+        loss_scales = make_loss_scales(
+            D=D,
+            a=a,
+            b=b,
+            q_scale=loss_q_scale,
+            eps=loss_scale_eps,
+        )
 
     # ==================================================
     # 1) PDE loss：只在内部点 x_pde 上计算
@@ -401,8 +456,8 @@ def compute_total_loss(
         + fields_pde["d4w_dy4"]
     ) - q_pde_tiled
 
-    # 先不要做逐样本 q_scale 归一化，它之前已经导致训练不稳定
-    pde_loss = tf.reduce_mean(tf.square(pde_residual))
+    pde_residual_for_loss = scale_residual(pde_residual, loss_scales, "pde")
+    pde_loss = tf.reduce_mean(tf.square(pde_residual_for_loss))
 
     # ==================================================
     # 2) BC loss：只在边界点 x_bc 上计算
@@ -429,6 +484,7 @@ def compute_total_loss(
         b=b,
         nu=nu,
         hard_bc=hard_bc,
+        scales=loss_scales,
     )
     #
     if lambda_modal > 0:

@@ -15,9 +15,9 @@ class Config:
     # -------------------------
     # Data
     # -------------------------
-    num_train_samples: int = 300
-    num_val_samples: int = 60
-    num_test_samples: int = 60
+    num_train_samples: int = 200
+    num_val_samples: int = 50
+    num_test_samples: int = 50
     num_truth_val_samples: int = 10       # 小型真值验证集，先别太大
     ref_val_load_ids: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
     ref_val_bc_names: List[str] = field(default_factory=lambda: ["SSSS", "SSCC", "CCSS"]) 
@@ -44,7 +44,7 @@ class Config:
     # -------------------------
     # Training
     # -------------------------
-    batch_size: int = 18
+    batch_size: int = 10
     epochs: int = 5000
     seed: int = 42
     
@@ -66,6 +66,12 @@ class Config:
     lambda_pde: float = 3.0
     lambda_bc: float = 4.0
     lambda_modal = 0.0
+
+    # Fixed physical-scale normalization for residual losses.
+    # q_scale is the characteristic load scale; for the current data q0=1.
+    normalize_loss: bool = True
+    loss_q_scale: float = 1.0
+    loss_scale_eps: float = 1e-8
     
     # -------------------------
     # Optimizer
@@ -85,17 +91,17 @@ class Config:
     branch_hidden: List[int] = field(default_factory=lambda: [128, 128, 128, 128])
     trunk_hidden: List[int] = field(default_factory=lambda: [128, 128, 128, 128])
 
-    emb_dim: int = 16
+    emb_dim: int = 8
     bc_layers: List[int] = field(default_factory=lambda: [64, 64])
     mix_layers: List[int] = field(default_factory=lambda: [128, 64])
 
-    use_mixing: bool = False
+    use_mixing: bool = True
     use_output_transform: bool = True
 
     # -------------------------
     # Save
     # -------------------------
-    save_dir: str = "outputs_mixed_bc_M3a"
+    save_dir: str = "outputs_ssss_ls_0.8"
 
     @property
     def trunk_input_dim(self) -> int:

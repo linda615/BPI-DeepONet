@@ -30,6 +30,9 @@ def make_train_step(model, optimizer, cfg, x_pde,x_bc):
                 lambda_bc=cfg.lambda_bc,
                 lambda_modal=cfg.lambda_modal,
                 hard_bc=cfg.use_output_transform,
+                normalize_loss=getattr(cfg, "normalize_loss", False),
+                loss_q_scale=getattr(cfg, "loss_q_scale", getattr(cfg, "background_q0", 1.0)),
+                loss_scale_eps=getattr(cfg, "loss_scale_eps", 1e-8),
                 training=True,
             )
 
@@ -67,6 +70,9 @@ def make_val_step(model, cfg, x_pde,x_bc):
             lambda_bc=cfg.lambda_bc,
             lambda_modal= cfg.lambda_modal,
             hard_bc=cfg.use_output_transform,
+            normalize_loss=getattr(cfg, "normalize_loss", False),
+            loss_q_scale=getattr(cfg, "loss_q_scale", getattr(cfg, "background_q0", 1.0)),
+            loss_scale_eps=getattr(cfg, "loss_scale_eps", 1e-8),
             training=False,
         )
 
